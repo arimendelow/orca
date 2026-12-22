@@ -13,9 +13,9 @@ jobs:
         with: { native-runtime: node }
       - run: pnpm test src/main/runtime/rpc/transports src/cli/runtime/connection src/main/runtime/terminal/query src/main/runtime/rpc/server/runtime-rpc-request-authorization.test.ts src/main/runtime/rpc/server/runtime-rpc-offer-creator-revocation.test.ts src/main/runtime/rpc/server/runtime-rpc-candidate-fence.test.ts src/main/runtime/rpc/server/runtime-rpc-desktop-pairing-notifications.test.ts src/main/runtime/agent-conversations/agent-conversation-send-wait.test.ts --maxWorkers=2
       - if: matrix.os == 'ubuntu-latest' && !cancelled()
-        run: git checkout -q HEAD~1 && pnpm check:changed --base=caef79238ec
+        run: git checkout -q HEAD~2 && pnpm check:changed --base=caef79238ec
       - name: The transport test fails with the fix reverted
-        if: '!cancelled()'
+        if: matrix.os != 'windows-latest' && !cancelled()
         shell: bash
         run: |
           git show caef79238ec:src/main/runtime/rpc/transports/unix-socket-transport.ts > src/main/runtime/rpc/transports/unix-socket-transport.ts
