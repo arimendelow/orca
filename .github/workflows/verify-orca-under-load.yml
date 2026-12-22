@@ -1,0 +1,23 @@
+name: Verify orca-under-load
+on: { push: { branches: [verify-orca-under-load-2] } }
+permissions: { contents: read }
+jobs:
+  test:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, macos-latest, windows-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with: { fetch-depth: 8 }
+      - uses: ./.github/actions/install-node-dependencies
+        with: { native-runtime: node }
+      - run: pnpm test src/main/runtime/rpc/transports src/cli/runtime/connection src/main/runtime/terminal/query src/main/runtime/rpc/server/runtime-rpc-request-authorization.test.ts src/main/runtime/rpc/server/runtime-rpc-offer-creator-revocation.test.ts src/main/runtime/rpc/server/runtime-rpc-candidate-fence.test.ts src/main/runtime/rpc/server/runtime-rpc-desktop-pairing-notifications.test.ts src/main/runtime/agent-conversations/agent-conversation-send-wait.test.ts --maxWorkers=2
+      - if: matrix.os == 'ubuntu-latest' && !cancelled()
+        run: git checkout -q HEAD~1 && pnpm check:changed --base=caef79238ec
+      - name: The transport test fails with the fix reverted
+        if: '!cancelled()'
+        shell: bash
+        run: |
+          git show caef79238ec:src/main/runtime/rpc/transports/unix-socket-transport.ts > src/main/runtime/rpc/transports/unix-socket-transport.ts
+          if pnpm test src/main/runtime/rpc/transports/unix-socket-transport.test.ts --maxWorkers=2; then echo "::error::passed without the fix"; exit 1; fi
+          git checkout -- src/main/runtime/rpc/transports/unix-socket-transport.ts
