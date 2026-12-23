@@ -1,8 +1,9 @@
 import '../../pty-subprocess/testing/mock-descendant-sweep'
+import { once } from 'node:events'
 import { mkdtempSync, renameSync, rmSync } from 'node:fs'
+import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { attachPtyFromRuntimeController } from '../../../ipc/pty/runtime/operations'
 import type { PtyRuntimeControllerDeps } from '../../../ipc/pty/runtime/controller-deps'
@@ -88,7 +89,8 @@ it.skipIf(process.platform === 'win32')(
       respawn: async () => {
         respawns++
         renameSync(socketPath, `${socketPath}.away`)
-        await delay(50)
+        // Refused after any attach that did not wait for this respawn.
+        await once(connect(socketPath), 'connect').catch(() => {})
         renameSync(`${socketPath}.away`, socketPath)
       }
     })

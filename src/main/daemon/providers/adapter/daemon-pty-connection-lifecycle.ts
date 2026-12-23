@@ -54,7 +54,7 @@ export abstract class DaemonPtyConnectionLifecycle extends DaemonPtyEventSubscri
     }
   }
 
-  protected abstract recoverAfterEndpointLoss(): void
+  protected abstract notifyActiveSessionsWriteUnavailable(): void
 
   protected disconnectForRespawn(): void {
     const dropsLiveStreams = this.activeSessionIds.size > 0 && this.client.isConnected()
@@ -62,7 +62,8 @@ export abstract class DaemonPtyConnectionLifecycle extends DaemonPtyEventSubscri
     if (dropsLiveStreams) {
       // A stalled request can condemn a live daemon, and a deliberate close reaches no disconnect listener.
       this.noteSessionStreamsLost()
-      this.recoverAfterEndpointLoss()
+      // Only notify: a reconnect here could be refused mid-respawn and start a second one.
+      this.notifyActiveSessionsWriteUnavailable()
     }
   }
 
