@@ -31,6 +31,8 @@ export abstract class DaemonPtySessionControl extends DaemonPtySessionInput {
   ): Promise<void>
 
   async attach(id: string): Promise<PtySpawnResult> {
+    // The daemon may refuse connections until its relaunch check ends, and no timer retries a failed attach.
+    await this.respawnPromise?.catch(() => {})
     await this.ensureConnected()
     if (!this.canDelegateBackgroundToDaemon) {
       this.setPtyBackgrounded(id, false)
