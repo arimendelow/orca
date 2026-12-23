@@ -1,0 +1,23 @@
+name: Verify terminals-reattach
+on: { push: { branches: [verify-terminals-reattach] } }
+permissions: { contents: read }
+jobs:
+  test:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, macos-latest, windows-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with: { fetch-depth: 30 }
+      - uses: ./.github/actions/install-node-dependencies
+        with: { native-runtime: node }
+      - run: pnpm test src/main/daemon/providers src/main/daemon/server src/main/daemon/transport src/main/runtime/terminal/lifecycle --maxWorkers=2
+      - name: The re-attach test fails with the fix reverted
+        if: matrix.os != 'windows-latest' && !cancelled()
+        shell: bash
+        run: |
+          git checkout 71bed6c5b0d9a782d1411639074a288bccf2cd08 -- src/main/daemon/providers/adapter
+          if pnpm test src/main/daemon/server/testing/daemon-live-respawn-reattach.test.ts --maxWorkers=2; then echo "::error::passed without the fix"; exit 1; fi
+          git checkout HEAD -- src/main/daemon/providers/adapter
+      - if: matrix.os == 'ubuntu-latest' && !cancelled()
+        run: git rm -q .github/workflows/verify-terminals-reattach.yml && git -c user.name=ci -c user.email=ci@localhost commit -qm 'Drop the verify workflow' && git diff --stat 71bed6c5b0d9a782d1411639074a288bccf2cd08 HEAD && pnpm check:changed --base=71bed6c5b0d9a782d1411639074a288bccf2cd08
