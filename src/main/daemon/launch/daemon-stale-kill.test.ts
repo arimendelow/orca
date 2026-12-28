@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as incarnation from '../endpoint/identity/daemon-endpoint-incarnation'
+import type * as pidIdentity from '../endpoint/identity/daemon-pid-identity'
 import { inspectDaemonProcessIdentity } from '../endpoint/identity/daemon-pid-identity'
 import { parseDaemonPidFile } from '../endpoint/identity/daemon-pid-file-parse'
 import type { SocketProbeOutcome } from '../endpoint/publication/daemon-endpoint-probe'
@@ -205,10 +206,12 @@ describe('killStaleDaemon signal errors', () => {
 
 // Real processes: a daemon that accepts connections but never answers, beside its detached terminal host.
 describe.skipIf(process.platform === 'win32')('replacing a daemon that stopped answering', () => {
+  const NO_TERMINAL = '{ echo ready; exec sleep 120; }'
+  // `script` relays "ready" from inside the terminal, so the terminal exists by then.
   const SHELL_IN_TERMINAL =
     process.platform === 'darwin'
-      ? 'script -q /dev/null sleep 120'
-      : "script -qc 'sleep 120' /dev/null"
+      ? "script -q /dev/null sh -c 'echo ready; exec sleep 120'"
+      : "script -qc 'echo ready; exec sleep 120' /dev/null"
   const SILENT_DAEMON = `
     const { spawn } = require('node:child_process')
     const [socketPath, , child] = process.argv.slice(2)
@@ -233,9 +236,9 @@ describe.skipIf(process.platform === 'win32')('replacing a daemon that stopped a
   const isRunning = (child: ChildProcess) => child.exitCode === null && child.signalCode === null
 
   beforeEach(async () => {
-    const actual = await vi.importActual<
-      typeof import('../endpoint/identity/daemon-pid-identity')
-    >('../endpoint/identity/daemon-pid-identity')
+    const actual = await vi.importActual<typeof pidIdentity>(
+      '../endpoint/identity/daemon-pid-identity'
+    )
     vi.mocked(inspectDaemonProcessIdentity).mockImplementation(actual.inspectDaemonProcessIdentity)
     dir = mkdtempSync(join(tmpdir(), 'orca-silent-daemon-'))
     children = []
@@ -258,13 +261,13 @@ describe.skipIf(process.platform === 'win32')('replacing a daemon that stopped a
     { running: 'a shell', hostRuns: SHELL_IN_TERMINAL, daemonRuns: '', survives: true },
     {
       running: 'a chat agent',
-      hostRuns: 'sleep 120',
+      hostRuns: NO_TERMINAL,
       daemonRuns: 'orca-provider-exec',
       survives: true
     },
     {
       running: 'only its own helpers',
-      hostRuns: 'sleep 120',
+      hostRuns: NO_TERMINAL,
       daemonRuns: 'orca-process-query',
       survives: false
     }
@@ -281,7 +284,7 @@ describe.skipIf(process.platform === 'win32')('replacing a daemon that stopped a
       if (daemonRuns) {
         symlinkSync('/bin/sleep', at(daemonRuns))
       }
-      const host = start(at('orca-terminal-host'), ['-c', `${hostRuns} & sleep 1; echo ready; wait`])
+      const host = start(at('orca-terminal-host'), ['-c', `${hostRuns} & wait`])
       const startedAtMs = Date.now()
       const daemon = start(process.execPath, [
         at('daemon-entry.js'),

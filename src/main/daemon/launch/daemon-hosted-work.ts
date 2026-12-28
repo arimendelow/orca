@@ -80,9 +80,7 @@ export async function daemonHostsWork(
       return null
     }
     // A stale host record's pid may since belong to another program.
-    const hosts = hostPids?.filter((pid) =>
-      processes.get(pid)?.name.startsWith('orca-terminal-h')
-    )
+    const hosts = hostPids?.filter((pid) => processes.get(pid)?.name.startsWith('orca-terminal-h'))
     const children = childrenByParent([...processes].map(([pid, { parent }]) => [pid, parent]))
     const startedInOrder = (child: number, parent: number): boolean => {
       const childStart = processes.get(child)?.startedAtMs
