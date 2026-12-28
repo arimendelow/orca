@@ -428,6 +428,7 @@ it('asks before replacing a silent daemon that startup kept, then replaces it', 
   const dir = getDaemonRuntimeDir()
   const servers: DaemonServer[] = []
   const launchNonce = 'silent'
+  await rm(getDaemonSocketPath(dir), { force: true })
   const startedAtMs = Date.now()
   const silent = spawn(
     process.execPath,
@@ -442,7 +443,14 @@ it('asks before replacing a silent daemon that startup kept, then replaces it', 
     ],
     { stdio: ['ignore', 'pipe', 'inherit'] }
   )
-  const isRunning = () => silent.exitCode === null && silent.signalCode === null
+  // The exit event can trail the exit, so ask the system.
+  const isRunning = () => {
+    try {
+      return process.kill(silent.pid!, 0)
+    } catch {
+      return false
+    }
+  }
   using _launch = vi
     .spyOn(launcher, 'createOutOfProcessLauncher')
     .mockImplementation(() => async ({ launchNonce: next }) => {
