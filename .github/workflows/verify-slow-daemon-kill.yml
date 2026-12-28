@@ -1,0 +1,47 @@
+name: Verify slow-daemon-kill
+on:
+  push:
+    branches: ['verify-slow-daemon-kill*']
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      TEST: node config/scripts/test-runtime/execution-policy/run-vitest.mjs run --config config/vitest.config.ts src/main/daemon/launch/daemon-stale-kill.test.ts
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: node
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: config/.bun-version
+      - name: With the fix
+        run: $TEST
+      - name: Without the fix the same tests fail
+        if: always()
+        run: |
+          sed -i.bak 's/preserveHostedWork: !options.restartOwner/preserveHostedWork: false/' src/main/daemon/launch/daemon-replacement-preflight.ts
+          cat src/main/daemon/launch/daemon-replacement-preflight.ts | grep preserveHostedWork
+          if $TEST; then echo "unexpected pass"; exit 1; fi
+          mv src/main/daemon/launch/daemon-replacement-preflight.ts.bak src/main/daemon/launch/daemon-replacement-preflight.ts
+      - name: Typecheck
+        if: always() && runner.os == 'Linux'
+        run: pnpm tc:node
+      - name: Format
+        if: always() && runner.os == 'Linux'
+        run: pnpm exec oxfmt --check src/main/daemon/launch/*.ts || { pnpm exec oxfmt --write src/main/daemon/launch/*.ts; git diff; exit 1; }
+      - name: Lint
+        if: always() && runner.os == 'Linux'
+        run: pnpm exec oxlint src/main/daemon/launch
+      - name: Ratchets
+        if: always() && runner.os == 'Linux'
+        run: pnpm check:ratchets
