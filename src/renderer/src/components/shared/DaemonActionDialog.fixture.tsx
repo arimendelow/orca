@@ -86,3 +86,7 @@ export const relayConfirmation = dialogFixture({
   ...api('restart'),
   pending: { adoptedNonce: 'approved-relay', relay: 'confirm' }
 })
+
+export const restartServiceChanged = dialogFixture(
+  api('restart', { error: 'The terminal service changed. Review the restart again.' })
+)
