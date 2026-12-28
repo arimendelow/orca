@@ -314,7 +314,7 @@ export async function readVerifiedDaemonPid(
   let parsedPid: ParsedDaemonPid | null
   try {
     parsedPid = parseDaemonPidFile(
-      readFileSync(getDaemonPidPath(runtimeDir, protocolVersion), 'utf8')
+      await readFile(getDaemonPidPath(runtimeDir, protocolVersion), 'utf8')
     )
   } catch {
     return null

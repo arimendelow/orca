@@ -1,0 +1,63 @@
+name: Verify slow-daemon-kill
+on:
+  push:
+    branches: ['verify-slow-daemon-kill*']
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      TEST: node config/scripts/test-runtime/execution-policy/run-vitest.mjs run --config config/vitest.config.ts src/main/daemon/launch/daemon-stale-kill.test.ts src/main/daemon/providers/lifecycle/daemon-provider-deferred-restart.test.ts
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: node
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: config/.bun-version
+      - name: With the fix
+        run: $TEST
+      - name: Without the fix the same tests fail
+        if: always() && runner.os != 'Windows'
+        run: |
+          sed -i 's/preserveHostedWork: !options.restartOwner/preserveHostedWork: false/' src/main/daemon/launch/daemon-replacement-preflight.ts
+          cat src/main/daemon/launch/daemon-replacement-preflight.ts | grep preserveHostedWork
+          git checkout 52a3e55ebca783c6b41f6553d7d48038b7e93502 -- src/main/daemon/providers/lifecycle/daemon-provider-restart.ts src/main/daemon/providers/lifecycle/daemon-provider-deferred-restart.ts
+          if $TEST; then echo "unexpected pass"; exit 1; fi
+          git checkout HEAD -- src/main/daemon/providers/lifecycle
+          git checkout HEAD -- src/main/daemon
+      - name: Whole daemon folder
+        if: always()
+        run: node config/scripts/test-runtime/execution-policy/run-vitest.mjs run --config config/vitest.config.ts src/main/daemon src/main/startup/pty-startup src/main/ipc/pty
+      - name: Baseline drift
+        if: always() && runner.os == 'Linux'
+        run: |
+          node config/scripts/static-analysis/ratchets/runtime-lifecycle/check-main-blocking-helper-ratchet.mjs --prune
+          git diff --exit-code -- config
+      - name: Typecheck
+        if: always() && runner.os == 'Linux'
+        run: pnpm tc:node
+      - name: Format
+        if: always() && runner.os == 'Linux'
+        run: F="src/main/daemon/launch/*.ts src/main/daemon/providers/lifecycle/*.ts src/main/startup/pty-startup/*.ts"; pnpm exec oxfmt --check $F || { pnpm exec oxfmt --write $F; git diff; exit 1; }
+      - name: Lint
+        if: always() && runner.os == 'Linux'
+        run: pnpm exec oxlint src/main/daemon/launch src/main/daemon/providers/lifecycle src/main/startup/pty-startup
+      - name: Ratchets
+        if: always() && runner.os == 'Linux'
+        run: |
+          git fetch --no-tags origin +52a3e55ebca783c6b41f6553d7d48038b7e93502:refs/remotes/origin/main
+          pnpm check:ratchets
+
