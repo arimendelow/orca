@@ -323,7 +323,10 @@ export async function prepareDaemonRestart(
   const deferredKills = fallbackKilledCount + (stopped?.killedCount ?? 0)
   let provider: Awaited<ReturnType<typeof startDeferredDaemonForManualRestart>>
   try {
-    provider = await startDeferredDaemonForManualRestart()
+    // Without an endpoint cleanup stops nothing, so the start replaces the confirmed daemon itself.
+    provider = await startDeferredDaemonForManualRestart(
+      stopped?.cleaned ? undefined : options.confirmedDaemon
+    )
   } catch (error) {
     const adopted = isRestartCanceled() ? null : await findUnansweringDaemon(runtimeDir)
     if (!adopted) {

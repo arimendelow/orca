@@ -181,7 +181,14 @@ export async function killStaleDaemon(
     await claimAndUnlinkDaemonPidFile(pidPath, matches)
   }
   // Only publishers replace dead endpoints; this probe is advisory and never removes another daemon's name.
-  const endpointOutcome = await probeEndpoint(socketPath)
+  let endpointOutcome = await probeEndpoint(socketPath)
+  // A busy Windows still accepts connections to an exited daemon's pipe for a moment.
+  const pipeDeadline =
+    Date.now() + (process.platform === 'win32' && confirmedAbsent ? KILL_WAIT_MS : 0)
+  while (!probe.endpointIsProvenDead(endpointOutcome) && Date.now() < pipeDeadline) {
+    await new Promise((resolve) => setTimeout(resolve, KILL_POLL_MS))
+    endpointOutcome = await probeEndpoint(socketPath)
+  }
   // Without a confirmed exit — or on any owned/targeted preflight — an inconclusive probe leaves a possible live owner.
   const strictProbe =
     !confirmedAbsent || options?.requiredLaunchNonce !== undefined || expected !== undefined

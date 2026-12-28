@@ -168,6 +168,7 @@ export function startTerminalRuntimeStartupServices(): WindowsDesktopStartupServ
         // Desktop and serve share one per-machine restore budget.
         spawnAdmission: resolveTerminalSpawnAdmissionMode(),
         manualRestart: options.manualRestart,
+        restartOwner: options.restartOwner,
         shouldInstall: options.shouldInstall,
         shouldKillOnAbort: options.shouldKillOnAbort,
         onCommitted: lazy ? options.onCommitted : undefined,
