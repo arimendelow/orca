@@ -1,0 +1,67 @@
+name: Verify slow-daemon-kill
+on:
+  push:
+    branches: ['verify-slow-daemon-kill*']
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      TEST: node config/scripts/test-runtime/execution-policy/run-vitest.mjs run --config config/vitest.config.ts src/main/daemon/launch/daemon-stale-kill.test.ts src/main/daemon/providers/lifecycle/daemon-provider-deferred-restart.test.ts src/main/daemon/endpoint/identity/daemon-pid-identity.test.ts
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: node
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: config/.bun-version
+      - name: With the fix
+        run: $TEST
+      - name: The proof case fails with the previous line
+        if: always() && runner.os != 'macOS'
+        run: |
+          F=src/main/daemon/providers/lifecycle/daemon-provider-restart.ts
+          sed -i 's/(!started || (startedOn && sameEndpointIdentity(startedOn, options.confirmedDaemon)))/!started/' $F
+          if git diff --quiet -- $F; then echo "nothing changed"; exit 1; fi
+          if $TEST -t PROOF; then echo "unexpected pass"; exit 1; fi
+          git checkout HEAD -- $F
+      - name: The relay case fails without asking about the relay
+        if: always() && runner.os == 'Linux'
+        run: |
+          F=src/main/daemon/providers/lifecycle/daemon-provider-restart.ts
+          sed -i 's/(!confirmedDaemon || unlistedRelay) &&/!confirmedDaemon \&\&/' $F
+          if git diff --quiet -- $F; then echo "nothing changed"; exit 1; fi
+          if $TEST -t PROOF; then echo "unexpected pass"; exit 1; fi
+          git checkout HEAD -- $F
+      - name: Baseline drift
+        if: always() && runner.os == 'Linux'
+        run: |
+          node config/scripts/static-analysis/ratchets/runtime-lifecycle/check-main-blocking-helper-ratchet.mjs --prune
+          git diff --exit-code -- config
+      - name: Typecheck
+        if: always() && runner.os == 'Linux'
+        run: pnpm tc:node
+      - name: Format
+        if: always() && runner.os == 'Linux'
+        run: F="src/main/daemon/launch/*.ts src/main/daemon/providers/lifecycle/*.ts src/main/startup/pty-startup/*.ts src/main/daemon/endpoint/identity/*.ts"; pnpm exec oxfmt --check $F || { pnpm exec oxfmt --write $F; git diff; exit 1; }
+      - name: Lint
+        if: always() && runner.os == 'Linux'
+        run: pnpm exec oxlint src/main/daemon/launch src/main/daemon/providers/lifecycle src/main/startup/pty-startup
+      - name: Ratchets
+        if: always() && runner.os == 'Linux'
+        run: |
+          git fetch --no-tags origin +355b5c06623da605939e1049fdb358f5ad7adbbd:refs/remotes/origin/main
+          pnpm check:ratchets
+
