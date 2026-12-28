@@ -118,9 +118,11 @@ async function runRestartDaemon(
       : await deferred.discoverRestartRelay(runtimeDir)
   assertActive()
   const adopted = handle?.adopted || handle?.launchNonce !== expectedOwner.launchNonce
+  // The prompt after a failed start can't list a relay, so ask about one found since.
+  const unlistedRelay = started && relay && !options.confirmedRelay
   if (
     !targeted &&
-    !confirmedDaemon &&
+    (!confirmedDaemon || unlistedRelay) &&
     (handle?.inheritedSessions ||
       relay ||
       (retired && !options.confirmedRetired) ||
