@@ -7,6 +7,7 @@ import {
   stopIdentifiedDaemon,
   trackOwnerAbsence
 } from './daemon-identified-stop'
+import { daemonHostsWork } from './daemon-hosted-work'
 import { getDaemonPidPath } from './daemon-spawner'
 import { claimAndUnlinkDaemonPidFile } from './daemon-pid-cleanup'
 import * as probe from '../endpoint/publication/daemon-endpoint-probe'
@@ -26,6 +27,8 @@ export type StaleDaemonKillOptions = {
   requiredLaunchNonce?: string
   isCanceled?: () => boolean
   maySignal?: () => boolean
+  /** Spare a live daemon that still runs terminals or chat agents, or may; for stops nobody asked for. */
+  preserveHostedWork?: boolean
   probeEndpoint?: (socketPath: string) => Promise<probe.SocketProbeOutcome>
   /** Override how long missing-pidPath exit-drain polling waits on a proven-dead endpoint (tests). */
   exitDrainWaitMs?: number
@@ -142,6 +145,16 @@ export async function killStaleDaemon(
         return survived()
       }
       if (parsedPid && identity === 'match') {
+        const hostsWork = options?.preserveHostedWork
+          ? await daemonHostsWork(runtimeDir, parsedPid.pid)
+          : false
+        if (hostsWork !== false) {
+          absence.notifyIfExited(parsedPid.pid)
+          warn(
+            `[daemon] Preserving unresponsive daemon: reason=${hostsWork ? 'hosts_running_work' : 'hosted_work_unverifiable'}`
+          )
+          return survived()
+        }
         const stop = await stopIdentifiedDaemon(
           { owner: parsedPid, pidPath, inspect: () => inspectOwner(parsedPid), absence },
           options ?? {}

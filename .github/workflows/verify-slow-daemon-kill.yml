@@ -1,0 +1,45 @@
+name: Verify slow-daemon-kill
+on:
+  push:
+    branches: ['verify-slow-daemon-kill*']
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false, sparse-checkout: config }
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with: { bun-version-file: config/.bun-version }
+      - shell: bash
+        run: |
+          cat > probe.cjs <<'P'
+          const { spawn } = require('node:child_process')
+          const { once } = require('node:events')
+          const sleep = (n) => new Promise((r) => setTimeout(r, n))
+          ;(async () => {
+            const seen = {}
+            let longest = 0
+            for (let i = 0; i < 150; i++) {
+              const c = spawn(process.execPath, ['-e', "require('node:net').createServer(()=>{}).listen(process.argv[1],()=>console.log('r'))", '\\\\.\\pipe\\probe-' + i], { stdio: ['ignore', 'pipe', 'inherit'] })
+              await once(c.stdout, 'data')
+              process.kill(c.pid, 'SIGTERM')
+              const t = performance.now()
+              const codes = []
+              for (;;) {
+                let code = 'alive'
+                try { process.kill(c.pid, 0) } catch (e) { code = e.code }
+                if (codes.at(-1) !== code) codes.push(code)
+                if (code === 'ESRCH') break
+                if (performance.now() - t > 5000) { codes.push('gave-up'); break }
+                await sleep(1)
+              }
+              longest = Math.max(longest, performance.now() - t)
+              const k = codes.join('>')
+              seen[k] = (seen[k] || 0) + 1
+            }
+            console.log('PROBE', process.versions.bun ? 'bun' : 'node', JSON.stringify(seen), 'longest ms', Math.round(longest))
+          })()
+          P
+          node probe.cjs
+          bun probe.cjs
