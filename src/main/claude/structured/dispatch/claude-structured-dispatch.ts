@@ -311,12 +311,16 @@ function claudeAgentCannotTake(session: ClaudeSession, error: unknown): boolean 
   return unwritten && session.connection.faulted === true
 }
 
-/** The agent can't take it: once it is proven ended, a new one resumes the conversation. */
+/** The agent can't take it. A live one is left to the host, which waits for its background work and
+ *  proves it ended before a new one resumes the conversation; a kept one is already closing. */
 async function replaceClaudeAgent(
   session: ClaudeSession,
   error: unknown
 ): Promise<{ state: 'rejected' } & ReturnType<typeof claudeWriteFailureRejection>> {
-  if (!(await session.connection.close().catch(() => false))) {
+  if (
+    keptClaudeAgentRelay(session.connection) &&
+    !(await session.connection.close().catch(() => false))
+  ) {
     // Still possibly running: a second agent beside it would split the conversation.
     return { state: 'rejected', ...claudeWriteFailureRejection(error) }
   }

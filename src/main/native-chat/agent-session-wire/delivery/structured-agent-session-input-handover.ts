@@ -147,6 +147,21 @@ export async function beginStructuredAgentSessionInputHandover(
             deps.permissionReplacementWait
               ? deps.permissionReplacementWait.wait(sessionId, sinceVersion, signal)
               : waitForPromiseWithSignal(new Promise((r) => setTimeout(r, 25)), signal)
+          // The agent that couldn't take this send already ended on its own: only the start is left.
+          const replacedAgentEnded = (): boolean => {
+            const ended = session.lastEndedChild
+            return (
+              reason === 'replaced' &&
+              !signal?.aborted &&
+              !isDisposed() &&
+              ownsInput() &&
+              !session.child &&
+              ended !== undefined &&
+              sameProviderChild(ended, binding) &&
+              ended.rootGone &&
+              ended.cause === 'exit'
+            )
+          }
           const permissionReplacementNeeded = (): boolean => {
             if (reason === 'replaced') {
               return true
@@ -175,6 +190,9 @@ export async function beginStructuredAgentSessionInputHandover(
           for (;;) {
             const precheck = await waitForPromiseWithSignal(
               deps.serialize(sessionId, async () => {
+                if (replacedAgentEnded()) {
+                  return { kind: 'mode' as const, mode: null }
+                }
                 await validate(signal)
                 if (guardPermissionWork && !permissionReplacementNeeded()) {
                   return { kind: 'mode' as const, mode: null }
@@ -251,12 +269,21 @@ export async function beginStructuredAgentSessionInputHandover(
           for (;;) {
             const step = await waitForPromiseWithSignal(
               deps.serialize(sessionId, async () => {
-                await validate(signal)
+                const alreadyEnded = replacedAgentEnded()
+                if (!alreadyEnded) {
+                  await validate(signal)
+                }
                 if (
                   !ownsInput() ||
                   !continuingStructuredAgentSessionInput(session.journal, next.clientMessageId)
                 ) {
                   throw new Error('input continuation no longer owns its submission')
+                }
+                if (alreadyEnded) {
+                  return {
+                    kind: 'done' as const,
+                    claim: await deps.startProviderChild(sessionId, next)
+                  }
                 }
                 // Past the hold a replay stays acked, so only 'due' (never 'pending') replaces a child.
                 const acquire =
