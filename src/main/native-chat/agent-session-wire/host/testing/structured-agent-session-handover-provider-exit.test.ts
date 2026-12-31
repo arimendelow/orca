@@ -6,6 +6,7 @@ import {
 import { PROVIDER_EXIT_ROW_PREFIX } from '#shared/agent-session/lifecycle/stopping/agent-session-stop-row-identity'
 import { agentSubmissionNeverHandedOver } from '#shared/agent-session/requests/agent-did-not-start'
 import { dispatchRejectedByTransientStartFailure } from '#shared/agent-session/requests/structured-agent-session-dispatch-rejection'
+import { StructuredAgentSessionInputNotAdmitted } from '../../delivery/structured-agent-session-input-admission'
 import type { StructuredAgentSessionRequestFailure } from '../../observations/structured-agent-session-request-failures'
 import {
   HOST_TEST_NOW,
@@ -64,6 +65,32 @@ function pauseDispatchForFreshAdmission(current: QueuedMessageTestRig): Promise<
     return { state: 'admitted' as const }
   })
   return entered
+}
+
+/** A rig whose first agent refuses one send as `replaced`, and has background work until it ends if told so. */
+async function rigThatReplaces(works: boolean) {
+  const seen = { acquired: 0, refused: false }
+  const current = await createQueuedMessageTestRig({
+    restartable: true,
+    wrapAdapter: (base) => ({
+      ...base,
+      acquire: (input) => {
+        seen.acquired++
+        return base.acquire(input)
+      },
+      settlesPermissionTransition: () => false,
+      holdsDispatch: () => works && seen.refused && seen.acquired === 1,
+      dispatch: async (input) => {
+        const refuses = input.body.blocks.some((b) => b.type === 'text' && b.text === 'still there?')
+        if (refuses && !seen.refused) {
+          seen.refused = true
+          throw new StructuredAgentSessionInputNotAdmitted(undefined, 'replaced')
+        }
+        return base.dispatch(input)
+      }
+    })
+  })
+  return { current, seen }
 }
 
 async function openReadyChild(current: QueuedMessageTestRig): Promise<{
@@ -192,6 +219,56 @@ describe('pre-dispatch handover provider exit', () => {
       })
     )
     expect(await exitRows(rig)).toHaveLength(1)
+  })
+
+  it.each(['ends by itself', 'is stopped by a person'])(
+    'keeps a send for the next agent only when the replaced one, still at work, %s',
+    async (how) => {
+      const { current, seen } = await rigThatReplaces(true)
+      rig = current
+      const { fence, generation } = await openReadyChild(rig)
+      const sent = rig.send('still there?')
+      expect(await sent.result).toMatchObject({ ok: true })
+      await eventually(() => expect(seen.refused).toBe(true))
+      await rig.host.serialize(SESSION, async () => {})
+      expect(rig.closeSession).not.toHaveBeenCalled()
+
+      if (how === 'is stopped by a person') {
+        expect(await rig.stop()).toMatchObject({ ok: true })
+        await eventually(async () =>
+          expect((await rig!.submission(sent.id))?.rejection).toMatchObject({ kind: 'cancelled' })
+        )
+        expect(seen.acquired).toBe(1)
+        return
+      }
+      await rig.host.handleAdapterEvent({
+        type: 'ended',
+        sessionId: SESSION,
+        fence,
+        acquisitionGeneration: generation,
+        cause: 'unexpected-exit',
+        reason: 'claude exited'
+      })
+      const toNextAgent = () =>
+        rig!.dispatch.mock.calls.filter(([input]) => input.clientMessageId === sent.id)
+      await eventually(() => expect(toNextAgent()).toHaveLength(1))
+      expect(seen.acquired).toBe(2)
+      expect((await rig.submission(sent.id))?.dispatchState).not.toBe('rejected')
+    }
+  )
+
+  it('starts no second agent beside a replaced one whose end is unproven', async () => {
+    const { current, seen } = await rigThatReplaces(false)
+    rig = current
+    await openReadyChild(rig)
+    rig.closeSession.mockResolvedValue(false)
+    const sent = rig.send('still there?')
+    expect(await sent.result).toMatchObject({ ok: true })
+    await eventually(async () =>
+      expect((await rig!.submission(sent.id))?.dispatchState).toBe('rejected')
+    )
+    expect(seen.acquired).toBe(1)
+    rig.closeSession.mockResolvedValue(true)
   })
 
   it('keeps user Stop during pre-dispatch handover cancelled', async () => {

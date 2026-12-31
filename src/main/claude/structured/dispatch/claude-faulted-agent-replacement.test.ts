@@ -6,14 +6,12 @@ import { CLAUDE_STRUCTURED_BASE_OPTIONS } from '../launch/claude-structured-laun
 
 const SESSION = '00000000-0000-4000-8000-00000000c1a3'
 
-/** A connection whose input can break while its agent (run by the terminal daemon) keeps running; a
- *  close proves the agent ended unless the next one is left unproven. */
+/** A connection whose input can break while its agent (run by the terminal daemon) keeps running. */
 function faultedConnection() {
   const fault = new Error('Request timed out: relayWrite')
   let faulted = false
   let closing = false
   let rootExited = false
-  let nextCloseUnproven = false
   const connection: ClaudeStreamJsonConnection = {
     pid: 4244,
     spawned: Promise.resolve(),
@@ -34,8 +32,7 @@ function faultedConnection() {
     },
     close: async () => {
       closing = true
-      rootExited = !nextCloseUnproven
-      nextCloseUnproven = false
+      rootExited = true
       return rootExited
     },
     interrupt: async () => undefined,
@@ -73,9 +70,6 @@ function faultedConnection() {
     connection,
     breakInput: () => {
       faulted = true
-    },
-    leaveNextCloseUnproven: () => {
-      nextCloseUnproven = true
     }
   }
 }
@@ -118,15 +112,12 @@ async function openChat() {
   return { agent, adapter, send }
 }
 
-it('a faulted agent whose close is unproven is not replaced, so no second agent joins it', async () => {
+it('leaves a faulted agent running for the host to replace, so its background work is not cut off', async () => {
   const { agent, send } = await openChat()
   agent.breakInput()
-  agent.leaveNextCloseUnproven()
 
-  await expect(send('client-1')).resolves.toMatchObject({
-    state: 'rejected',
-    rejection: { kind: 'writeFailed' }
-  })
+  await expect(send('client-1')).rejects.toMatchObject({ reason: 'replaced', outcome: undefined })
+  expect(agent.connection.exitVerdict).toEqual({ root: 'live', tree: 'live' })
 })
 
 it('refuses a live batch before arming Claude when its turn has ended', async () => {

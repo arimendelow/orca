@@ -54,6 +54,8 @@ export async function beginStructuredAgentSessionInputHandover(
   isDisposed: () => boolean
 ): Promise<StructuredAgentSessionPendingHandover | null> {
   let binding = awaitedChild
+  // Set while the agent that refused this send is on its way out: its own exit no longer ends the send.
+  let replacing = false
   let recorder = deps.recordRanOptions?.(sessionId, binding.fence, next)
   const ownsInput = () => deps.sessions.get(sessionId) === session
   const isBound = () => deps.sessions.get(sessionId) === session && session.child === binding
@@ -115,6 +117,7 @@ export async function beginStructuredAgentSessionInputHandover(
         toolsRefresh
       ),
       continueInput: async (signal, rebind, reason = 'auto') => {
+        replacing = reason === 'replaced'
         const failed = (
           cause: StartFailure['cause'],
           fence: number,
@@ -159,7 +162,7 @@ export async function beginStructuredAgentSessionInputHandover(
               ended !== undefined &&
               sameProviderChild(ended, binding) &&
               ended.rootGone &&
-              ended.cause === 'exit'
+              (ended.cause === 'exit' || ended.cause === 'evict')
             )
           }
           const permissionReplacementNeeded = (): boolean => {
@@ -406,6 +409,7 @@ export async function beginStructuredAgentSessionInputHandover(
                 )
               }
               binding = current
+              replacing = false
               await assertRestartKeptConversation(reason, next, sessionId, session, deps)
               recorder = deps.recordRanOptions?.(sessionId, binding.fence, next)
               await rebind(current.fence)
@@ -467,6 +471,6 @@ export async function beginStructuredAgentSessionInputHandover(
     next,
     // Re-read right before the provider call, which runs outside the serialize.
     isCurrent,
-    isBound
+    () => isBound() && !replacing
   )
 }
